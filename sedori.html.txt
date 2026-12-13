@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>せどり補助</title>
+<style>
+  body { font-family: -apple-system, sans-serif; margin: 0; padding: 16px; background: #f5f5f5; }
+  h1 { font-size: 20px; }
+  video { width: 100%; max-height: 240px; background: #000; border-radius: 8px; }
+  button, a.btn { display: block; width: 100%; box-sizing: border-box; margin: 8px 0; padding: 14px;
+    font-size: 16px; text-align: center; border: none; border-radius: 8px;
+    background: #0071e3; color: #fff; text-decoration: none; }
+  button.sub, a.sub { background: #555; }
+  input { width: 100%; box-sizing: border-box; padding: 12px; font-size: 16px; margin: 4px 0 8px; }
+  label { font-size: 13px; color: #555; }
+  #msg { font-size: 13px; color: #c00; min-height: 18px; }
+</style>
+</head>
+<body>
+<h1>せどり補助(試作)</h1>
+
+<video id="video" playsinline muted></video>
+<button id="startBtn">カメラでバーコードを読む</button>
+<div id="msg"></div>
+
+<label>バーコード(ISBN / JAN)</label>
+<input id="code" inputmode="numeric" placeholder="読み取り結果、または手入力">
+
+<label>ASIN(本はISBN-10が自動で入ります)</label>
+<input id="asin" placeholder="例: 4000000000">
+
+<a id="productBtn" class="btn" href="#" target="_blank">Amazonの商品ページを開く</a>
+<a id="sellerBtn" class="btn sub" href="#" target="_blank">セラーセントラルの出品画面を開く</a>
+<a id="sellerAppBtn" class="btn sub" href="#">セラーアプリを開く(実験)</a>
+<button id="copyBtn" class="sub">ASINをコピー</button>
+
+<script>
+const $ = id => document.getElementById(id);
+let stream = null, scanning = false;
+
+// ISBN-13(978始まり)→ ISBN-10 変換
+function isbn13to10(isbn13) {
+  if (!/^978\d{10}$/.test(isbn13)) return null;
+  const body = isbn13.slice(3, 12);
+  let sum = 0;
+  for (let i = 0; i < 9; i++) sum += Number(body[i]) * (10 - i);
+  const check = (11 - (sum % 11)) % 11;
+  return body + (check === 10 ? 'X' : String(check));
+}
+
+function updateLinks() {
+  const code = $('code').value.trim();
+  let asin = $('asin').value.trim();
+  if (!asin && code) {
+    const a = isbn13to10(code);
+    if (a) { asin = a; $('asin').value = a; }
+  }
+  const key = asin || code;
+  $('productBtn').href = asin
+    ? `https://www.amazon.co.jp/dp/${asin}`
+    : `https://www.amazon.co.jp/s?k=${encodeURIComponent(code)}`;
+  // セラーセントラルの商品検索(ログイン済みなら表示される)
+  $('sellerBtn').href =
+    `https://sellercentral.amazon.co.jp/product-search/search?q=${encodeURIComponent(key)}`;
+  // 実験: セラーアプリのURLスキーム(動かない可能性あり)
+  $('sellerAppBtn').href = 'amazonsellerapp://';
+}
+
+$('code').addEventListener('input', () => { $('asin').value = ''; updateLinks(); });
+$('asin').addEventListener('input', updateLinks);
+
+$('copyBtn').addEventListener('click', async () => {
+  const v = $('asin').value.trim();
+  if (!v) return;
+  try { await navigator.clipboard.writeText(v); $('msg').style.color = '#080'; $('msg').textContent = 'コピーしました'; }
+  catch { $('msg').style.color = '#c00'; $('msg').textContent = 'コピーできませんでした'; }
+});
+
+$('sellerAppBtn').addEventListener('click', () => {
+  $('msg').style.color = '#c00';
+  $('msg').textContent = '開かない場合は、このURLスキームに未対応です';
+});
+
+async function startScan() {
+  if (!('BarcodeDetector' in window)) {
+    $('msg').textContent = 'このブラウザはバーコード読み取りに未対応です。手入力してください。';
+    return;
+  }
+  try {
+    const detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a'] });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    $('video').srcObject = stream;
+    await $('video').play();
+    scanning = true;
+    $('msg').style.color = '#555';
+    $('msg').textContent = 'バーコードを枠に映してください';
+    const loop = async () => {
+      if (!scanning) return;
+      try {
+        const found = await detector.detect($('video'));
+        if (found.length) {
+          $('code').value = found[0].rawValue;
+          $('asin').value = '';
+          updateLinks();
+          stopScan();
+          $('msg').style.color = '#080';
+          $('msg').textContent = '読み取れました';
+          return;
+        }
+      } catch (e) {}
+      requestAnimationFrame(loop);
+    };
+    loop();
+  } catch (e) {
+    $('msg').style.color = '#c00';
+    $('msg').textContent = 'カメラを使えませんでした: ' + e.message;
+  }
+}
+
+function stopScan() {
+  scanning = false;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+}
+
+$('startBtn').addEventListener('click', startScan);
+updateLinks();
+</script>
+</body>
+</html>
